@@ -1,6 +1,7 @@
 package com.marklviii.jarvis
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -27,9 +28,13 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,14 +62,16 @@ data class ChatLine(val fromUser: Boolean, val text: String)
 
 @Composable
 fun JarvisApp() {
-    var apiKey by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("gemini-2.5-flash") }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var apiKey by remember { mutableStateOf(SecureSettings.load(context, "gemini_api_key")) }
+    var model by remember { mutableStateOf(SecureSettings.load(context, "gemini_model").ifBlank { "gemini-2.5-flash" }) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
+    var showApiKey by remember { mutableStateOf(false) }
+    var settingsStatus by remember { mutableStateOf("SETTINGS LOADED") }
     val messages = remember { mutableStateListOf(ChatLine(false, "Good day. MARK LVIII systems are online. How may I assist you?")) }
     val scope = rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
 
     val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -117,10 +124,42 @@ fun JarvisApp() {
                     }
                 }
             }
-            OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, modifier = Modifier.fillMaxWidth(),
-                label = { Text("Gemini API key") }, singleLine = true)
-            OutlinedTextField(value = model, onValueChange = { model = it }, modifier = Modifier.fillMaxWidth(),
-                label = { Text("Gemini model") }, singleLine = true)
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it; settingsStatus = "UNSAVED CHANGES" },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Gemini API key") },
+                singleLine = true,
+                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    TextButton(onClick = { showApiKey = !showApiKey }) {
+                        Text(if (showApiKey) "HIDE" else "SHOW", color = cyan)
+                    }
+                }
+            )
+            OutlinedTextField(
+                value = model,
+                onValueChange = { model = it; settingsStatus = "UNSAVED CHANGES" },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Gemini model") },
+                singleLine = true
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(settingsStatus, color = muted, fontSize = 9.sp)
+                Button(
+                    onClick = {
+                        val saved = SecureSettings.save(context, apiKey.trim(), model.trim())
+                        settingsStatus = if (saved) "SETTINGS SAVED SECURELY" else "SAVE FAILED — CHECK DEVICE"
+                    },
+                    enabled = apiKey.isNotBlank() && model.isNotBlank()
+                ) {
+                    Text("💾 SAVE SETTINGS")
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BasicTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f)
@@ -145,9 +184,32 @@ fun JarvisApp() {
                     }
                 }, contentPadding = PaddingValues(12.dp)) { Text("SEND") }
             }
-            Text("API key is kept only in this screen's memory and is not bundled in the app.", color = muted, fontSize = 9.sp, modifier = Modifier.padding(top = 6.dp))
+            Text("API key and model are encrypted with Android Keystore-backed storage on this device.", color = muted, fontSize = 9.sp, modifier = Modifier.padding(top = 6.dp))
         }
     }
+}
+
+private object SecureSettings {
+    private const val PREFS = "mark_lviii_secure_settings"
+
+    private fun preferences(context: Context) = EncryptedSharedPreferences.create(
+        context,
+        PREFS,
+        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+    )
+
+    fun load(context: Context, key: String): String =
+        runCatching { preferences(context).getString(key, "").orEmpty() }.getOrDefault("")
+
+    fun save(context: Context, apiKey: String, model: String): Boolean =
+        runCatching {
+            preferences(context).edit()
+                .putString("gemini_api_key", apiKey)
+                .putString("gemini_model", model)
+                .commit()
+        }.getOrDefault(false)
 }
 
 @Composable

@@ -16,3 +16,6 @@ Launch the app and enter your Gemini API key and model name. The key is held onl
 Includes the HUD, chat UI, speech recognition input, and Gemini text generation. It does not yet port all desktop Mark-LVIII features, Gemini Live streaming audio, camera vision, persistent memory, or computer-control plugins. Those require dedicated Android implementations.
 
 APK build workflow is configured in `.github/workflows/build-apk.yml`.
+
+
+Build configuration updated for the GitHub-hosted Android SDK.

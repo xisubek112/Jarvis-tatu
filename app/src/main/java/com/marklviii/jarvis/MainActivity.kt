@@ -2,6 +2,7 @@ package com.marklviii.jarvis
 
 import android.Manifest
 import android.content.Context
+import android.net.Uri
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -35,10 +36,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -67,6 +70,7 @@ fun JarvisApp() {
     var model by remember { mutableStateOf(SecureSettings.load(context, "gemini_model").ifBlank { "gemini-2.5-flash" }) }
     var backendUrl by remember { mutableStateOf(SecureSettings.load(context, "backend_url")) }
     var agentToken by remember { mutableStateOf(SecureSettings.load(context, "agent_token")) }
+    var syncStatus by remember { mutableStateOf("OBSIDIAN NOT SYNCED") }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
@@ -79,6 +83,15 @@ fun JarvisApp() {
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!spoken.isNullOrBlank()) input = spoken
         listening = false
+    }
+    val obsidianFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            syncStatus = "SYNCING OBSIDIAN..."
+            scope.launch {
+                syncStatus = withContext(Dispatchers.IO) { AgentBackend.uploadObsidian(context, backendUrl, agentToken, uri) }
+            }
+        }
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -178,6 +191,14 @@ fun JarvisApp() {
                     Text("💾 SAVE SETTINGS")
                 }
             }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { obsidianFolderPicker.launch(null) },
+                    enabled = backendUrl.isNotBlank() && agentToken.isNotBlank()
+                ) { Text("SYNC OBSIDIAN") }
+                Text(syncStatus, color = muted, fontSize = 9.sp)
+            }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BasicTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f)
@@ -252,6 +273,46 @@ private object AgentBackend {
             }
         } catch (e: Exception) {
             "Backend connection error: " + (e.localizedMessage ?: "unknown")
+        }
+    }
+
+    fun uploadObsidian(context: Context, baseUrl: String, token: String, treeUri: Uri): String {
+        if (baseUrl.isBlank() || token.isBlank()) return "BACKEND URL/TOKEN REQUIRED"
+        return try {
+            val root = DocumentFile.fromTreeUri(context, treeUri) ?: return "VAULT FOLDER NOT ACCESSIBLE"
+            val builder = MultipartBody.Builder().setType(MultipartBody.FORM)
+            var count = 0
+            fun walk(folder: DocumentFile) {
+                folder.listFiles().forEach { item ->
+                    if (item.isDirectory && item.name != ".obsidian") {
+                        walk(item)
+                    } else if (item.isFile && item.name?.endsWith(".md", ignoreCase = true) == true && count < 50) {
+                        val bytes = context.contentResolver.openInputStream(item.uri)?.use { it.readBytes() }
+                        if (bytes != null && bytes.size <= 1_000_000) {
+                            builder.addFormDataPart(
+                                "files",
+                                item.name ?: "obsidian-note.md",
+                                bytes.toRequestBody("text/markdown".toMediaType())
+                            )
+                            count++
+                        }
+                    }
+                }
+            }
+            walk(root)
+            if (count == 0) return "NO MARKDOWN NOTES FOUND"
+            val request = Request.Builder()
+                .url(baseUrl.trimEnd('/') + "/api/v1/knowledge/upload")
+                .header("Authorization", "Bearer " + token)
+                .post(builder.build())
+                .build()
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) "OBSIDIAN SYNC ERROR " + response.code
+                else "SYNCED " + JSONObject(raw).optInt("uploaded") + " NOTES"
+            }
+        } catch (e: Exception) {
+            "OBSIDIAN SYNC FAILED: " + (e.localizedMessage ?: "unknown")
         }
     }
 }

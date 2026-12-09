@@ -65,6 +65,8 @@ fun JarvisApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     var apiKey by remember { mutableStateOf(SecureSettings.load(context, "gemini_api_key")) }
     var model by remember { mutableStateOf(SecureSettings.load(context, "gemini_model").ifBlank { "gemini-2.5-flash" }) }
+    var backendUrl by remember { mutableStateOf(SecureSettings.load(context, "backend_url")) }
+    var agentToken by remember { mutableStateOf(SecureSettings.load(context, "agent_token")) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
@@ -144,6 +146,22 @@ fun JarvisApp() {
                 label = { Text("Gemini model") },
                 singleLine = true
             )
+            OutlinedTextField(
+                value = backendUrl,
+                onValueChange = { backendUrl = it; settingsStatus = "UNSAVED CHANGES" },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("TUIT Agent Backend URL") },
+                singleLine = true,
+                placeholder = { Text("https://your-service.onrender.com") }
+            )
+            OutlinedTextField(
+                value = agentToken,
+                onValueChange = { agentToken = it; settingsStatus = "UNSAVED CHANGES" },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("TUIT Agent access token") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation()
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -152,7 +170,7 @@ fun JarvisApp() {
                 Text(settingsStatus, color = muted, fontSize = 9.sp)
                 Button(
                     onClick = {
-                        val saved = SecureSettings.save(context, apiKey.trim(), model.trim())
+                        val saved = SecureSettings.save(context, apiKey.trim(), model.trim(), backendUrl.trim(), agentToken.trim())
                         settingsStatus = if (saved) "SETTINGS SAVED SECURELY" else "SAVE FAILED — CHECK DEVICE"
                     },
                     enabled = apiKey.isNotBlank() && model.isNotBlank()
@@ -179,7 +197,10 @@ fun JarvisApp() {
                 Button(enabled = !busy && input.isNotBlank(), onClick = {
                     val prompt = input.trim(); input = ""; messages.add(ChatLine(true, prompt)); busy = true
                     scope.launch {
-                        val answer = withContext(Dispatchers.IO) { GeminiClient.ask(apiKey, model, prompt) }
+                        val answer = withContext(Dispatchers.IO) {
+                            if (backendUrl.isNotBlank() && agentToken.isNotBlank()) AgentBackend.ask(backendUrl, agentToken, prompt)
+                            else GeminiClient.ask(apiKey, model, prompt)
+                        }
                         messages.add(ChatLine(false, answer)); busy = false
                     }
                 }, contentPadding = PaddingValues(12.dp)) { Text("SEND") }
@@ -203,13 +224,36 @@ private object SecureSettings {
     fun load(context: Context, key: String): String =
         runCatching { preferences(context).getString(key, "").orEmpty() }.getOrDefault("")
 
-    fun save(context: Context, apiKey: String, model: String): Boolean =
+    fun save(context: Context, apiKey: String, model: String, backendUrl: String, agentToken: String): Boolean =
         runCatching {
             preferences(context).edit()
                 .putString("gemini_api_key", apiKey)
                 .putString("gemini_model", model)
+                .putString("backend_url", backendUrl)
+                .putString("agent_token", agentToken)
                 .commit()
         }.getOrDefault(false)
+}
+
+private object AgentBackend {
+    private val client = OkHttpClient()
+    fun ask(baseUrl: String, token: String, prompt: String): String {
+        return try {
+            val json = JSONObject().put("message", prompt).put("history", JSONArray()).toString()
+            val request = Request.Builder()
+                .url(baseUrl.trimEnd('/') + "/api/v1/agent/chat")
+                .header("Authorization", "Bearer " + token)
+                .post(json.toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) "TUIT Agent error " + response.code + ": " + raw.take(350)
+                else JSONObject(raw).optString("reply", "Agent javobi bo'sh.")
+            }
+        } catch (e: Exception) {
+            "Backend connection error: " + (e.localizedMessage ?: "unknown")
+        }
+    }
 }
 
 @Composable

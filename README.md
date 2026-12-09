@@ -19,3 +19,6 @@ APK build workflow is configured in `.github/workflows/build-apk.yml`.
 
 
 Build configuration updated for the GitHub-hosted Android SDK.
+
+
+Latest mobile update: Save Settings stores the Gemini API key and model using Android Keystore-backed encrypted preferences. The API key field includes show/hide control.

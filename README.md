@@ -22,3 +22,7 @@ Build configuration updated for the GitHub-hosted Android SDK.
 
 
 Latest mobile update: Save Settings stores the Gemini API key and model using Android Keystore-backed encrypted preferences. The API key field includes show/hide control.
+
+
+## TUIT Agent backend
+A FastAPI service lives in `backend/` and is configured by `render.yaml`. Deploy it from Render Blueprint, set `GEMINI_API_KEY`, then copy the service URL and generated `AGENT_API_TOKEN` into the Android app settings. The Android app supports chat through this backend and a user-selected Obsidian vault folder sync (Markdown files only).

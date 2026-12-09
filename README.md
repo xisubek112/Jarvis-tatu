@@ -1,0 +1,16 @@
+# MARK LVIII — JARVIS Android
+
+Android starter app with an Iron Man / JARVIS-inspired cyan Arc Reactor interface, text chat, Android speech-to-text, and Gemini generateContent integration.
+
+## Build APK with GitHub Actions
+1. Open the repository's **Actions** tab.
+2. Select **Build MARK LVIII Android APK**.
+3. Wait for the workflow to finish.
+4. Download the **MARK-LVIII-debug-apk** artifact from the run page.
+5. Extract the downloaded artifact ZIP and install app-debug.apk on Android.
+
+## Configure
+Launch the app and enter your Gemini API key and model name. The key is held only in screen memory and is not bundled in the APK. For a production app, move Gemini calls behind a secure backend proxy.
+
+## Current prototype scope
+Includes the HUD, chat UI, speech recognition input, and Gemini text generation. It does not yet port all desktop Mark-LVIII features, Gemini Live streaming audio, camera vision, persistent memory, or computer-control plugins. Those require dedicated Android implementations.
